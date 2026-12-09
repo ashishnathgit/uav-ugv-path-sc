@@ -69,13 +69,16 @@ def generate_aerial_scene(
     map_size: int = 256,
     biome: str = "rural",
     seed: Optional[int] = None,
+    *,
+    woodland_threshold_offset: float = 0.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Synthesize a complete ground task map X_t of shape (3, map_size, map_size) in [0, 1],
     along with its semantic class mask (map_size, map_size) and ground-truth traversability (map_size, map_size).
 
-    Guarantees a valid traversable corridor between top-left source and bottom-right destination
-    while placing realistic obstacles (water bodies, forests, buildings) that challenge path planning.
+    Draws roads and obstacle classes. The returned traversability is inferred from
+    clean RGB, not the semantic labels. A woodland threshold offset changes obstacle
+    coverage before roads and other classes overwrite the vegetation.
     """
     rng = np.random.default_rng(seed)
     h = w = map_size
@@ -83,7 +86,7 @@ def generate_aerial_scene(
 
     # 1. Generate woodland / vegetation clusters via fractal noise
     veg_noise = _fbm_noise(h, w, rng, scales=[map_size / 10.0, map_size / 22.0, map_size / 45.0])
-    veg_thresh = 0.54 if biome == "rural" else 0.68
+    veg_thresh = (0.54 if biome == "rural" else 0.68) + woodland_threshold_offset
     sem_mask[veg_noise > veg_thresh] = CLASS_WOODLAND
 
     # 2. Add a winding water body / river or lake obstacle
@@ -180,7 +183,7 @@ def generate_aerial_scene(
     rgb = np.clip(rgb + micro_tex, 0.0, 1.0)
     rgb_chw = np.transpose(rgb, (2, 0, 1)).astype(np.float32)
 
-    # 6. Compute ground-truth traversability map tau in [0, 1]
+    # 6. Estimate reference traversability from clean RGB (legacy reference).
     tau_gt = rgb_to_traversability(rgb_chw)
 
     return rgb_chw, sem_mask, tau_gt
@@ -215,7 +218,8 @@ def rgb_to_traversability(rgb_chw: np.ndarray) -> np.ndarray:
     probs = np.exp(logits)
     probs /= np.sum(probs, axis=1, keepdims=True) + 1e-8
 
-    tau = (probs @ tau_vals).reshape(h, w)
+    # Five-class weighted sum avoids BLAS dispatch for a single short reduction.
+    tau = np.sum(probs * tau_vals, axis=1).reshape(h, w)
     return np.clip(tau, 0.02, 1.0).astype(np.float32)
 
 

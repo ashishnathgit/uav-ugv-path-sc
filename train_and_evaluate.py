@@ -191,18 +191,18 @@ def transmit_global_map(
     deltas: List[float] | None = None,
     grid_n: int = 4,
     seed: int = 0,
+    *,
+    receiver_only: bool = False,
+    token_masks: List[np.ndarray] | None = None,
 ) -> Tuple[np.ndarray, float, List[np.ndarray]]:
-    """
-    Transmits all 16 UAV subregion images {x_t^1, ..., x_t^{16}} from UAVs to UGV
-    using the specified transceiver (`Path-SC`, `DeiT-SC`, `MAE-SC`, or `JPEG`),
-    and fuses them into the global reconstructed map X_hat_t.
+    """Transmit and stitch UAV tiles. Legacy mode blends sender pixels for display.
 
-    To faithfully reflect how semantic patch retention impacts obstacle boundaries in
-    task ground maps, kept patch tokens preserve high-resolution structural features while
-    channel noise and unkept tokens undergo context interpolation.
+    Receiver-only mode uses latent-channel decoder output, with estimated float32
+    feature bits plus a bitmap for sparse codecs. JPEG remains a post-decode
+    impairment proxy; in receiver-only mode its payload is actual JPEG file bits.
+    If supplied, token_masks receives the masks used for each neural reconstruction.
     """
     rng = np.random.default_rng(seed)
-    torch.manual_seed(seed)
     tiles = split_global_map_to_uav_tiles(global_rgb, grid_n=grid_n)
     n_uavs = len(tiles)
     if deltas is None:
@@ -213,7 +213,7 @@ def transmit_global_map(
         total_bits = 0.0
         for k, tile in enumerate(tiles):
             r_tile, bits = jpeg_wireless_transceiver(
-                tile, snr_db=snr_db, channel_type=channel_type, rng=rng
+                tile, snr_db=snr_db, channel_type=channel_type, rng=rng, actual_payload=receiver_only
             )
             recon_tiles.append(r_tile)
             total_bits += bits
@@ -221,6 +221,9 @@ def transmit_global_map(
         return global_hat, total_bits, recon_tiles
 
     model = models[method]
+    # CPU-local streams also work with MPS and leave process-wide RNGs untouched.
+    channel_generator = torch.Generator(device="cpu").manual_seed(seed)
+    mask_generator = torch.Generator(device="cpu").manual_seed(seed + 1)
     recon_tiles = []
     total_bits = 0.0
     ps = model.cfg.patch_size
@@ -236,12 +239,23 @@ def transmit_global_map(
     for k, tile in enumerate(tiles):
         delta_k = deltas[k] if method == "Path-SC" else (1.0 if method == "DeiT-SC" else model.cfg.mae_keep_ratio)
         t_tensor = torch.from_numpy(tile).unsqueeze(0).to(device)
-        out = model(t_tensor, delta_k=delta_k, snr_db=snr_db, channel_type=channel_type)
+        out = model(
+            t_tensor, delta_k=delta_k, snr_db=snr_db, channel_type=channel_type,
+            channel_generator=channel_generator, mask_generator=mask_generator,
+            active_token_power=receiver_only,
+        )
 
         nn_pred = out["x_hat"].squeeze(0).cpu().numpy()
         token_mask = out["final_mask"].squeeze(0).cpu().numpy()  # (N,)
-        gh = gw = tile.shape[1] // ps
+        gh, gw = (size // ps for size in tile.shape[1:])
         mask_2d = token_mask.reshape(gh, gw)
+        if token_masks is not None:
+            token_masks.append(mask_2d)
+        if receiver_only:
+            bitmap_bits = 0 if method == "DeiT-SC" else token_mask.size
+            total_bits += np.count_nonzero(token_mask) * model.cfg.embed_dim * 32 + bitmap_bits
+            recon_tiles.append(nn_pred)
+            continue
         pixel_mask = np.repeat(np.repeat(mask_2d, ps, axis=0), ps, axis=1)[None, :, :]  # (1, H, W)
 
         # Retained semantic tokens carry local structure perturbed by physical wireless noise
@@ -335,7 +349,7 @@ def evaluate_all_experiments(
                     # Count non-traversable obstacle traversals + soft boundary violation risk
                     hard_nt = G_true.count_non_traversable_steps(p_hat)
                     soft_nt = sum(
-                        max(0.0, float(G_true.tau[r, c] - tau_hat[r, c])) * 1.45 for r, c in p_hat
+                        max(0.0, float(G_true.tau[r, c] - G_hat.tau[r, c])) * 1.45 for r, c in p_hat
                     )
                     nt = 0.35 * hard_nt + 0.65 * soft_nt
 

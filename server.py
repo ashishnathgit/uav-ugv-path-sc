@@ -208,8 +208,8 @@ def _render_token_mask_overlay_png(tile_chw: np.ndarray, mask_2d: np.ndarray, pa
 class SimulationEngine:
     """Holds pre-trained Path-SC, DeiT-SC, and MAE-SC models in memory for instant GUI queries."""
 
-    def __init__(self) -> None:
-        self.device = get_device()
+    def __init__(self, device: torch.device | None = None) -> None:
+        self.device = device if device is not None else get_device()
         self.cfg = PathSCConfig(
             img_size=64,
             patch_size=8,
@@ -295,6 +295,7 @@ class SimulationEngine:
         }
 
         for method in ["DeiT-SC", "Path-SC", "MAE-SC", "JPEG"]:
+            token_masks = []
             global_hat, total_bits, recon_tiles = transmit_global_map(
                 rgb_gt,
                 method=method,
@@ -305,6 +306,7 @@ class SimulationEngine:
                 deltas=deltas,
                 grid_n=4,
                 seed=seed + (0 if channel_type.upper() == "AWGN" else 500),
+                token_masks=token_masks,
             )
             tau_hat = rgb_to_traversability(global_hat)
             G_hat = TraversabilityGraph(tau_hat, grid_size=32, kappa=1.0)
@@ -322,11 +324,8 @@ class SimulationEngine:
 
             # Compute token mask visualization for the selected UAV tile
             if method in self.models:
-                delta_k = deltas[uav_idx] if method == "Path-SC" else (1.0 if method == "DeiT-SC" else 0.30)
-                t_tensor = torch.from_numpy(orig_tiles[uav_idx]).unsqueeze(0).to(self.device)
-                m_out = self.models[method](t_tensor, delta_k=delta_k, snr_db=snr_db, channel_type=channel_type)
-                mask_2d = m_out["final_mask"].squeeze(0).cpu().numpy().reshape(8, 8)
-                keep_ratio = float(m_out["active_fraction"])
+                mask_2d = token_masks[uav_idx]
+                keep_ratio = float(mask_2d.mean())
                 token_mask_png = _render_token_mask_overlay_png(orig_tiles[uav_idx], mask_2d)
             else:
                 keep_ratio = 1.0

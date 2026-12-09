@@ -41,6 +41,10 @@ class TraversabilityGraph:
             non_traversable_threshold: Threshold below which a cell is considered non-traversable
                 (obstacles: buildings, water bodies, dense woods) for evaluation in Fig. 5.
         """
+        if tau_map.ndim != 2 or grid_size < 1 or any(n < grid_size or n % grid_size for n in tau_map.shape):
+            raise ValueError("Grid size must divide both traversability map dimensions")
+        if not np.isfinite(tau_map).all() or not np.isfinite(kappa) or kappa <= 0:
+            raise ValueError("Traversability must be finite and kappa finite and positive")
         self.grid_size = grid_size
         self.kappa = kappa
         self.non_traversable_threshold = non_traversable_threshold
@@ -111,9 +115,11 @@ def dijkstra_shortest_path(
     """
     g = graph.grid_size
     if source is None:
-        source = (1, 1)
+        source = (1, 1) if g >= 4 else (0, 0)
     if target is None:
-        target = (g - 2, g - 2)
+        target = (g - 2, g - 2) if g >= 4 else (g - 1, g - 1)
+    if not all(0 <= coord < g for vertex in (source, target) for coord in vertex):
+        raise ValueError("Path endpoint outside graph")
 
     dist = np.full((g, g), np.inf, dtype=np.float64)
     parent: Dict[Tuple[int, int], Optional[Tuple[int, int]]] = {source: None}
@@ -134,11 +140,13 @@ def dijkstra_shortest_path(
                 parent[v] = u
                 heapq.heappush(pq, (nd, v))
 
+    if target not in parent:
+        return [], float("inf")
     path = []
     curr: Optional[Tuple[int, int]] = target
     while curr is not None:
         path.append(curr)
-        curr = parent.get(curr, None)
+        curr = parent[curr]
     path.reverse()
     return path, float(dist[target[0], target[1]])
 
@@ -171,17 +179,15 @@ def _sample_monte_carlo_path(
     epsilon: float = 1e-4,
 ) -> Optional[List[Tuple[int, int]]]:
     """
-    Sample a self-avoiding candidate path p_t^j from source to target guided by Eq. (17):
-        p(u, v) = (1 / (w(u, v) + eps)) / sum_{v' in V(u)} (1 / (w(u, v') + eps))
-    Using randomized edge-weight potential on G_t so candidate paths reach `target` without
-    getting trapped in dead ends on 2D grids.
+    Find a candidate path by Dijkstra on randomly perturbed costs.
+    This is not the inverse-cost transition sampler in Eq. (17).
     """
     g = graph.grid_size
     dist = np.full((g, g), np.inf, dtype=np.float64)
     parent: Dict[Tuple[int, int], Optional[Tuple[int, int]]] = {source: None}
     dist[source[0], source[1]] = 0.0
 
-    # Multiplicative exponential perturbation implements Eq. (17) inverse-weight sampling
+    # Shared destination-vertex noise correlates the perturbed costs of incoming edges.
     noise_field = rng.exponential(scale=1.0, size=(g, g))
     pq = [(0.0, source)]
     while pq:
@@ -223,7 +229,7 @@ def compute_offline_lbc(
 ) -> np.ndarray:
     """
     Algorithm 1 Line 3 (Offline Phase):
-    Run Monte Carlo sampling by Eq. (17) over the full prior map G_hat_{t-1}
+    Run the local perturbed-cost sampler over the full prior map G_hat_{t-1}
     to compute and store offline Local Betweenness Centrality psi_{u, h}^{off}.
     """
     rng = np.random.default_rng(seed)
@@ -279,6 +285,12 @@ def algorithm1_windowed_mc_lbc(
             - 'shortest_path': Shortest path p_t on G_hat_t
     """
     g = graph_curr.grid_size
+    if g < 4 or grid_n < 1 or g % grid_n:
+        raise ValueError("Planning grid must have size >= 4 and divide evenly into UAV regions")
+    if graph_prev is not None and graph_prev.grid_size != g:
+        raise ValueError("Prior and current graph sizes must match")
+    if psi_off is not None and psi_off.shape != (g, g):
+        raise ValueError("Offline LBC shape must match the current graph")
     source = (1, 1)
     target = (g - 2, g - 2)
     rng = np.random.default_rng(seed)

@@ -73,9 +73,8 @@ class TransformerBlock(nn.Module):
 
     def forward(self, x: torch.Tensor, decision_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         """
-        As described in Section V-A:
-        High-importance tokens compute full global attention, while low-importance (sparsified)
-        tokens are masked from global cross-token attention to reduce computational complexity.
+        Dense attention: the decision mask gates only the attention residual.
+        Masked tokens still provide keys/values and all tokens run through the MLP.
         """
         h = self.norm1(x)
         attn_out, _ = self.attn(h, h, h, need_weights=False)
@@ -263,6 +262,10 @@ class SemComTransceiver(nn.Module):
         delta_k: Optional[float] = None,
         snr_db: float = 12.0,
         channel_type: str = "AWGN",
+        *,
+        channel_generator: torch.Generator | None = None,
+        mask_generator: torch.Generator | None = None,
+        active_token_power: bool = False,
     ) -> Dict[str, object]:
         """
         Full forward pass:
@@ -308,7 +311,8 @@ class SemComTransceiver(nn.Module):
         elif self.mode == "mae_sc":
             # Fixed-ratio random masking without semantic guidance (MAE-SC benchmark)
             k_keep = max(1, int(round(self.cfg.mae_keep_ratio * n_patches)))
-            rand_scores = torch.rand((b, n_patches), device=x.device)
+            rng_device = x.device if mask_generator is None else mask_generator.device
+            rand_scores = torch.rand((b, n_patches), device=rng_device, generator=mask_generator).to(x.device)
             _, topk_idx = torch.topk(rand_scores, k=k_keep, dim=1)
             current_mask = torch.zeros((b, n_patches), device=x.device, dtype=x.dtype)
             current_mask.scatter_(1, topk_idx, 1.0)
@@ -324,7 +328,10 @@ class SemComTransceiver(nn.Module):
         s_tx = encoded_tokens * mask_3d
 
         # Equation (4): Transmit over noisy physical channel (AWGN or Rayleigh)
-        s_rx = pass_through_wireless_channel(s_tx, snr_db=snr_db, channel_type=channel_type)
+        s_rx = pass_through_wireless_channel(
+            s_tx, snr_db=snr_db, channel_type=channel_type, generator=channel_generator,
+            active_mask=mask_3d if active_token_power else None,
+        )
 
         # Replace dropped token positions with learnable mask_token at the decoder input
         dec_tokens = s_rx * mask_3d + self.mask_token.expand(b, n_patches, -1) * (1.0 - mask_3d)
@@ -394,7 +401,7 @@ def compute_algorithm2_loss(
         t_student: torch.Tensor = student_out["encoded_tokens"]
         final_mask: torch.Tensor = student_out["final_mask"]  # (B, N)
 
-        # Pixel distribution KL divergence KL(x_hat || x_tilde)
+        # KL(teacher || student) on temperature-scaled flattened pixel distributions.
         b = x.shape[0]
         s_log_prob = F.log_softmax(x_hat.reshape(b, -1) / 0.1, dim=-1)
         t_prob = F.softmax(x_tilde.reshape(b, -1) / 0.1, dim=-1)

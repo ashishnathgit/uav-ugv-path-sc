@@ -9,11 +9,15 @@ Dijkstra path planner, and Multi-Biome Aerial Dataset Generator.
 
 from __future__ import annotations
 import base64
+import hashlib
 import io
 import json
 import math
 import os
+from pathlib import Path
+import platform
 import time
+from dataclasses import asdict
 from threading import BoundedSemaphore
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -230,11 +234,14 @@ class SimulationEngine:
             "Path-SC": os.path.join(CKPT_DIR, "path_sc.pt"),
             "MAE-SC": os.path.join(CKPT_DIR, "mae_sc.pt"),
         }
+        self.checkpoint_sha256 = {}
+        self.runtime_platform = platform.platform()
         for name, m in self.models.items():
-            if os.path.exists(ckpt_map[name]):
-                m.load_state_dict(torch.load(ckpt_map[name], map_location="cpu", weights_only=True))
-            else:
-                raise FileNotFoundError(f"Required dashboard checkpoint missing: {ckpt_map[name]}")
+            ckpt = Path(ckpt_map[name])
+            # Load and hash the same bytes; missing or incompatible weights fail at startup.
+            contents = ckpt.read_bytes()
+            m.load_state_dict(torch.load(io.BytesIO(contents), map_location="cpu", weights_only=True))
+            self.checkpoint_sha256[name] = hashlib.sha256(contents).hexdigest()
             m.eval()
 
         with open(os.path.join(RESULTS_DIR, "evaluation_metrics.json"), "r") as f:
@@ -367,9 +374,26 @@ class SimulationEngine:
             "Water Body (tau=0.02)": round(float(np.sum(sem_mask == CLASS_WATER)) / total_px * 100, 1),
         }
 
-        elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-        return {
+        result = {
             "meta": {
+                "provenance": "illustrative synthetic hybrid; not author-reported or receiver-only validated",
+                "reconstruction": "neural outputs blended with original sender pixels; JPEG uses a post-decode proxy",
+                "metric_sources": {
+                    "data_volume_kb": "Table I-calibrated estimate; Original is an illustrative constant",
+                    "latency": "fixed UGV constants plus modeled transmission time; not measured",
+                    "weight_error": "hand-weighted heuristic",
+                    "collisions": "count of path vertices below threshold in the clean-RGB reference graph",
+                    "psnr_db": "computed on the illustrative reconstruction; Original is a sentinel",
+                    "sim_wall_ms": "measured simulation and rendering time, excludes JSON serialization and HTTP",
+                },
+                "device": str(self.device),
+                "platform": self.runtime_platform,
+                "torch": str(torch.__version__),
+                "model_config": asdict(self.cfg),
+                "checkpoint_sha256": self.checkpoint_sha256,
+                "map_size": 256,
+                "uav_grid_width": 4,
+                "channel_seed": seed + (0 if channel_type.upper() == "AWGN" else 500),
                 "biome": biome,
                 "snr_db": snr_db,
                 "channel_type": channel_type,
@@ -377,7 +401,6 @@ class SimulationEngine:
                 "uav_idx": uav_idx,
                 "seed": seed,
                 "grid_size": int(G_true.tau.shape[0]),
-                "sim_wall_ms": round(elapsed_ms, 1),
             },
             "algorithm1": {
                 "deltas": [round(d, 3) for d in deltas],
@@ -390,6 +413,8 @@ class SimulationEngine:
             },
             "transceivers": transceiver_results,
         }
+        result["meta"]["sim_wall_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+        return result
 
 
 def _render_token_mask_png_full(tile_chw: np.ndarray, size: int = 192) -> str:

@@ -1,5 +1,7 @@
 import errno
 import json
+import socket
+import struct
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from threading import Event, Thread
@@ -70,5 +72,39 @@ def test_http_validation_concurrency_and_static_files(monkeypatch):
                 assert status == 200 and json.loads(body)['seed'] == 7
             assert fetch('/api/simulate')[0] == 200
         finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
+
+
+def test_client_can_reset_before_simulation_response(monkeypatch):
+    started, release, finished = Event(), Event(), Event()
+
+    def simulate(**params):
+        started.set()
+        assert release.wait(5)
+        return {'payload': 'x' * 1_000_000}
+
+    class Handler(server.PathSCRequestHandler):
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                finished.set()
+
+    monkeypatch.setattr(server, 'ENGINE', SimpleNamespace(run_interactive_simulation=simulate))
+    with server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as httpd:
+        httpd.handle_error = Mock()
+        thread = Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with socket.create_connection(httpd.server_address, timeout=5) as client:
+                client.sendall(b'GET /api/simulate HTTP/1.1\r\nHost: localhost\r\n\r\n')
+                assert started.wait(5)
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+            release.set()
+            assert finished.wait(5)
+            httpd.handle_error.assert_not_called()
+        finally:
+            release.set()
             httpd.shutdown()
             thread.join(timeout=5)

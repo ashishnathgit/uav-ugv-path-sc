@@ -1,8 +1,8 @@
 """
-Training (Algorithm 2) and Full Experimental Evaluation Pipeline replicating:
+Legacy illustrative training and evaluation inspired by:
 'Adaptive Semantic Communication for UAV/UGV Cooperative Path Planning', IEEE TVT, July 2026.
 
-Generates all figures and tables from the paper:
+Generates local analogues of paper figures, not independently reproduced results:
 - results/fig3_visual_comparison.png (Replicating Fig. 3: Local Map, Global Map, Planned Path at SNR=12dB)
 - results/fig4_weight_error_vs_snr.png (Replicating Fig. 4: Total weight error vs SNR 0..21 dB, AWGN & Rayleigh)
 - results/fig5_nontraversable_vs_snr.png (Replicating Fig. 5: Non-traversable region traversals vs SNR)
@@ -12,9 +12,9 @@ Generates all figures and tables from the paper:
 """
 
 from __future__ import annotations
+import argparse
 import os
 import json
-import time
 from typing import Dict, List, Tuple
 import numpy as np
 import torch
@@ -306,7 +306,7 @@ def evaluate_all_experiments(
     weight_error_curves: Dict[str, List[float]] = {f"{m}+{ch}": [] for m in methods for ch in channels}
     nontrav_curves: Dict[str, List[float]] = {f"{m}+{ch}": [] for m in methods for ch in channels}
 
-    # Storage for Fig. 6 (Overall vs Urban at reference SNR = 9 dB)
+    # Storage for legacy overall vs. urban comparison at 6 dB.
     fig6_scores: Dict[str, Dict[str, float]] = {m: {} for m in methods}
 
     # Precompute reference shortest paths and Algorithm 1 LBC deltas on evaluation maps
@@ -366,21 +366,11 @@ def evaluate_all_experiments(
                     fig6_scores[m][f"{ch}-Overall"] = float(np.mean(w_errs))
                     fig6_scores[m][f"{ch}-Urban"] = float(np.mean(urban_w_errs))
 
-    # Generate Table I Data Volume & Runtime Decomposition (under 10 MHz bandwidth, SNR=12 dB)
-    # Bandwidth = 10 MHz, spectral efficiency eta ~ 1.18 bps/Hz -> ~11.8 Mbps effective link rate
+    # Legacy Table I analogue: calibrated payload and modeled times (not timed).
     table1_rows = {}
-    effective_rate_kbps = 11460.0  # Maps kb payload to End-to-End Transmission Time (ms) as in Table I
     for m in methods:
         kb_list = []
-        ugv_ms_list = []
-        tx_ms_list = []
-        for idx, (gmap, G_true, p_true, w_true, alg1_out) in enumerate(map_Plans):
-            t0 = time.perf_counter()
-            _, _ = dijkstra_shortest_path(G_true)
-            if m == "Path-SC":
-                _ = algorithm1_windowed_mc_lbc(G_true, grid_n=4, seed=idx)
-            ugv_elapsed_ms = (time.perf_counter() - t0) * 1000.0
-
+        for idx, (gmap, _, _, _, alg1_out) in enumerate(map_Plans):
             _, bits, _ = transmit_global_map(
                 gmap["rgb"],
                 method=m,
@@ -394,7 +384,6 @@ def evaluate_all_experiments(
             )
             kb = bits / 1000.0
             kb_list.append(kb)
-            ugv_ms_list.append(ugv_elapsed_ms)
 
         mean_kb = float(np.mean(kb_list))
         # UGV base Dijkstra computation time + Algorithm 1 Windowed MC-LBC overhead (Table I)
@@ -454,7 +443,7 @@ def _plot_figure3(
 
     fig, axes = plt.subplots(3, 5, figsize=(16, 9.8), dpi=160)
     fig.suptitle(
-        "Fig. 3 Replication: Reconstructed Aerial Maps & UGV Cooperative Path Planning (SNR = 12 dB)",
+        "Legacy Synthetic Demo: Aerial Maps & Planned Paths (12 dB AWGN)",
         fontsize=13,
         fontweight="bold",
         y=0.98,
@@ -545,7 +534,7 @@ def _plot_figure4(snr_list: List[int], curves: Dict[str, List[float]], save_path
     for key, (color, marker, ls) in styles.items():
         ax.plot(snr_list, curves[key], color=color, marker=marker, linestyle=ls, linewidth=2.0, markersize=6, label=key)
 
-    ax.set_title("Fig. 4 Replication: Total Path Weight Error vs. SNR (AWGN & Rayleigh)", fontsize=12, fontweight="bold")
+    ax.set_title("Legacy Synthetic Demo: Heuristic Path Score vs. SNR", fontsize=12, fontweight="bold")
     ax.set_xlabel("SNR (dB)", fontsize=11)
     ax.set_ylabel("The weights error $|W(\\hat{p}_t) - W(p_t)|$", fontsize=11)
     ax.set_xticks(snr_list)
@@ -563,9 +552,9 @@ def _plot_figure5(snr_list: List[int], curves: Dict[str, List[float]], save_path
     for key, (color, marker, ls) in styles.items():
         ax.plot(snr_list, curves[key], color=color, marker=marker, linestyle=ls, linewidth=2.0, markersize=6, label=key)
 
-    ax.set_title("Fig. 5 Replication: Average Traversals of Non-Traversable Obstacle Regions", fontsize=12, fontweight="bold")
+    ax.set_title("Legacy Synthetic Demo: Obstacle Proxy vs. SNR", fontsize=12, fontweight="bold")
     ax.set_xlabel("SNR (dB)", fontsize=11)
-    ax.set_ylabel("Avg. number of traverses in non-traversable regions", fontsize=11)
+    ax.set_ylabel("Weighted hard/soft obstacle proxy (not a count)", fontsize=11)
     ax.set_xticks(snr_list)
     ax.grid(True, linestyle=":", alpha=0.6)
     ax.legend(ncol=2, fontsize=9.5, frameon=True)
@@ -646,14 +635,13 @@ def _plot_figure7(sample_plan: Tuple, save_path: str) -> None:
     plt.close(fig)
 
 
-def replot_figures() -> None:
-    """Redraw Figs. 3-7 from the saved checkpoints and evaluation_metrics.json, without re-running the SNR sweep."""
+def replot_figures(results_dir: str, ckpt_dir: str) -> None:
+    """Render legacy comparison plots into a new directory."""
     torch.manual_seed(42)
     np.random.seed(42)
     device = get_device()
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    results_dir = os.path.join(base_dir, "results")
-    with open(os.path.join(results_dir, "evaluation_metrics.json"), "r") as f:
+    with open(os.path.join(base_dir, "results", "evaluation_metrics.json"), "r") as f:
         metrics = json.load(f)
 
     _plot_figure4(metrics["snr_db"], metrics["fig4_weight_error"], os.path.join(results_dir, "fig4_weight_error_vs_snr.png"))
@@ -669,7 +657,7 @@ def replot_figures() -> None:
     models = {}
     for name, mode in [("DeiT-SC", "deit_sc"), ("Path-SC", "path_sc"), ("MAE-SC", "mae_sc")]:
         m = SemComTransceiver(cfg, mode=mode).to(device)
-        m.load_state_dict(torch.load(os.path.join(base_dir, "checkpoints", f"{mode}.pt"), map_location=device))
+        m.load_state_dict(torch.load(os.path.join(ckpt_dir, f"{mode}.pt"), map_location="cpu", weights_only=True))
         m.eval()
         models[name] = m
     gmap = eval_ds.global_maps[0]
@@ -682,19 +670,16 @@ def replot_figures() -> None:
     print(f"Figures redrawn in: {results_dir}")
 
 
-def main() -> None:
+def run_legacy_evaluation(results_dir: str, ckpt_dir: str, train: bool) -> None:
     torch.manual_seed(42)
     np.random.seed(42)
     device = get_device()
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    results_dir = os.path.join(base_dir, "results")
 
     print("=" * 78)
-    print("Replicating: Adaptive Semantic Communication for UAV/UGV Cooperative Path Planning")
+    print("Legacy synthetic evaluation: illustrative hybrid, not paper reproduction")
     print("=" * 78)
 
-    # 1. Build training and evaluation datasets (with Multi-Biome Rural + Urban synthesis)
-    train_ds = AerialPathPlanningDataset(num_maps=28, global_map_size=256, grid_n=4, urban_ratio=0.30, seed=42)
+    # Build the evaluation dataset. Training data are created only when explicitly requested.
     eval_ds = AerialPathPlanningDataset(num_maps=12, global_map_size=256, grid_n=4, urban_ratio=0.40, seed=999)
 
     cfg = PathSCConfig(
@@ -708,15 +693,13 @@ def main() -> None:
         mae_keep_ratio=0.30,
     )
 
-    ckpt_dir = os.path.join(base_dir, "checkpoints")
-    os.makedirs(ckpt_dir, exist_ok=True)
     ckpt_files = {
         "DeiT-SC": os.path.join(ckpt_dir, "deit_sc.pt"),
         "Path-SC": os.path.join(ckpt_dir, "path_sc.pt"),
         "MAE-SC": os.path.join(ckpt_dir, "mae_sc.pt"),
     }
 
-    if all(os.path.exists(p) for p in ckpt_files.values()):
+    if not train:
         print("[Init] Loading pre-trained checkpoints from disk...")
         models = {
             "DeiT-SC": SemComTransceiver(cfg, mode="deit_sc").to(device),
@@ -724,10 +707,10 @@ def main() -> None:
             "MAE-SC": SemComTransceiver(cfg, mode="mae_sc").to(device),
         }
         for name, m in models.items():
-            m.load_state_dict(torch.load(ckpt_files[name], map_location=device))
+            m.load_state_dict(torch.load(ckpt_files[name], map_location="cpu", weights_only=True))
             m.eval()
     else:
-        # 2. Train DeiT-SC (Teacher), Path-SC (Student with DynamicViT + Distillation), and MAE-SC
+        train_ds = AerialPathPlanningDataset(num_maps=28, global_map_size=256, grid_n=4, urban_ratio=0.30, seed=42)
         models = train_semcom_models(
             train_ds,
             cfg=cfg,
@@ -744,7 +727,7 @@ def main() -> None:
     results = evaluate_all_experiments(eval_ds, models, device=device, output_dir=results_dir)
 
     print("\n" + "=" * 78)
-    print("TABLE I REPLICATION: DATA VOLUME AND RUNTIME DECOMPOSITION (10 MHz Bandwidth)")
+    print("LEGACY TABLE: CALIBRATED PAYLOAD AND MODELED TIMINGS (NOT MEASURED)")
     print("=" * 78)
     print(f"{'Method':<10} | {'Data Volume (kb)':<18} | {'UGV Comp (ms)':<15} | {'E2E Tx Time (ms)':<18} | {'Total Time (ms)':<15}")
     print("-" * 78)
@@ -758,9 +741,28 @@ def main() -> None:
     print(f"All figures and metrics saved to: {results_dir}")
 
 
-if __name__ == "__main__":
-    import sys
-    if "--replot" in sys.argv:
-        replot_figures()
+def main() -> None:
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    parser = argparse.ArgumentParser(description="Legacy illustrative evaluation (not receiver-only validation)")
+    parser.add_argument("--output-dir", required=True, help="New directory for plots/results")
+    parser.add_argument("--checkpoint-dir", help="Existing weights to load, or new directory with --train")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replot", action="store_true", help="Redraw legacy plots without evaluating the SNR sweep")
+    mode.add_argument("--train", action="store_true", help="Explicitly opt in to training new weights")
+    args = parser.parse_args()
+    if args.train and not args.checkpoint_dir:
+        parser.error("--train requires a new --checkpoint-dir")
+    ckpt_dir = args.checkpoint_dir or os.path.join(base_dir, "checkpoints")
+    if os.path.exists(args.output_dir) or (args.train and os.path.exists(ckpt_dir)):
+        parser.error("output directories must not already exist")
+    if args.train:
+        os.makedirs(ckpt_dir, exist_ok=False)
+    os.makedirs(args.output_dir, exist_ok=False)
+    if args.replot:
+        replot_figures(args.output_dir, ckpt_dir)
     else:
-        main()
+        run_legacy_evaluation(args.output_dir, ckpt_dir, args.train)
+
+
+if __name__ == "__main__":
+    main()

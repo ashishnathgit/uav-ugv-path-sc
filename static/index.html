@@ -643,7 +643,7 @@
     <div class="brand-title">
       <div class="badge-row">
         <span class="badge-pill">IEEE TVT • Vol. 75, No. 7, July 2026</span>
-        <span>Interactive Research Replication</span>
+        <span>Unofficial Research Prototype</span>
       </div>
       <h1>Adaptive Semantic Communication for UAV/UGV Cooperative Path Planning (Path-SC)</h1>
       <div class="subtitle">
@@ -653,7 +653,7 @@
 
     <div class="nav-tabs">
       <button class="tab-btn active" onclick="switchTab('simulator', this)">1. Live Mission Simulator</button>
-      <button class="tab-btn" onclick="switchTab('benchmarks', this)">2. Paper Figures &amp; Table I</button>
+      <button class="tab-btn" onclick="switchTab('benchmarks', this)">2. Legacy Benchmarks &amp; Paper Reference</button>
       <button class="tab-btn" onclick="switchTab('dataset', this)">3. Dataset Workarounds &amp; Math</button>
     </div>
   </header>
@@ -728,27 +728,32 @@
     <!-- TAB 1: LIVE MISSION SIMULATOR -->
     <div id="tab-simulator" class="tab-pane active">
 
+      <p class="panel-desc">
+        <strong>Illustrative synthetic demo:</strong> neural reconstructions blend in sender pixels.
+        Payload and link latency are estimates; the weight score is heuristic. These are not reproduced paper results.
+        <button id="export-live" class="btn btn-secondary" onclick="exportSimulation()" disabled>Export demo metrics (JSON)</button>
+      </p>
       <!-- Top KPI Strip -->
       <div class="kpi-grid">
         <div class="kpi-card highlight">
-          <span class="kpi-title">Path-SC Data Volume (16 UAVs)</span>
-          <span class="kpi-val" id="kpi-pathsc-kb">572.7 kb</span>
-          <span class="kpi-sub" id="kpi-bandwidth-saved">42.1% smaller than DeiT-SC (988.3 kb)</span>
+          <span class="kpi-title">Path-SC Calibrated Payload (16 UAVs)</span>
+          <span class="kpi-val" id="kpi-pathsc-kb">—</span>
+          <span class="kpi-sub" id="kpi-bandwidth-saved">Waiting for simulation</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-title">Path-SC Trajectory Weight Error</span>
-          <span class="kpi-val" id="kpi-pathsc-err">2.45</span>
-          <span class="kpi-sub" id="kpi-err-compare">Outperforms MAE-SC &amp; JPEG</span>
+          <span class="kpi-title">Path-SC Heuristic Weight Score</span>
+          <span class="kpi-val" id="kpi-pathsc-err">—</span>
+          <span class="kpi-sub" id="kpi-err-compare">Waiting for simulation</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-title">Selected UAV Sparsification Ratio (δ_k)</span>
-          <span class="kpi-val" id="kpi-uav-delta">δ_6 = 0.81</span>
+          <span class="kpi-val" id="kpi-uav-delta">—</span>
           <span class="kpi-sub" id="kpi-uav-lbc">Guided by Algorithm 1 Windowed MC-LBC</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-title">End-to-End Tx Latency (10 MHz BW)</span>
-          <span class="kpi-val" id="kpi-pathsc-tx">47.49 ms</span>
-          <span class="kpi-sub" id="kpi-sim-wall">Live inference complete</span>
+          <span class="kpi-title">Modeled Tx Latency (not timed)</span>
+          <span class="kpi-val" id="kpi-pathsc-tx">—</span>
+          <span class="kpi-sub" id="kpi-sim-wall">Waiting for simulation</span>
         </div>
       </div>
 
@@ -860,19 +865,22 @@
     <div id="tab-benchmarks" class="tab-pane">
       <div class="panel-card" style="margin-bottom: 22px;">
         <div class="panel-header">
-          <span class="panel-title">Table I Replication: Data Volume and Runtime Decomposition (10 MHz Bandwidth)</span>
-          <span class="panel-tag">Section VI-B • Page 11</span>
+          <span class="panel-title">Legacy Synthetic Estimates vs. Paper Reference Payload</span>
+          <span class="panel-tag">Not reproduced</span>
         </div>
+        <p class="panel-desc">The static legacy values and images below use sender-pixel blending, calibrated payloads, modeled timing, and custom scores. Only the paper-reported column comes from <a href="https://arxiv.org/html/2510.06901v2#S6.T1">the authors’ Table I</a>.
+          Separate receiver-only experiment exports: <a href="/results/validation_cpu.json" download>CPU JSON</a> · <a href="/results/validation_mps.json" download>MPS JSON</a>.
+        </p>
         <table class="data-table">
           <thead>
             <tr>
               <th>Method</th>
               <th>Architecture / Sparsification</th>
-              <th>Data Volume (kb)</th>
+              <th>Calibrated Payload (kb)</th>
               <th>Paper Reported (kb)</th>
-              <th>UGV Computation Time (ms)</th>
-              <th>End-to-End Transmission Time (ms)</th>
-              <th>Total Time (ms)</th>
+              <th>Fixed UGV Time (ms)</th>
+              <th>Modeled Tx Time (ms)</th>
+              <th>Modeled Total (ms)</th>
             </tr>
           </thead>
           <tbody id="table1-tbody">
@@ -1000,7 +1008,7 @@
               <strong style="color: var(--accent-amber);">3. Limitation: Missing Explicit Traversability Ground-Truth Labels in Raw RGB</strong>
               <p class="panel-desc">
                 Raw aerial images lack ground-truth UGV traversability weights τ_u ∈ [0, 1], and pure MSE pixel loss wastes bits on tree canopy textures rather than obstacle contours.
-                <br/><b>Workaround Implemented:</b> We generate paired <code>(RGB, semantic_mask, tau_gt)</code> tuples, implement the Borges et al. [24] soft prototype classifier <code>rgb_to_traversability()</code>, and inject a spatial boundary salience prior into <code>SemComTransceiver._compute_patch_semantic_prior()</code>.
+                <br/><b>Workaround Implemented:</b> We generate paired <code>(RGB, semantic_mask, tau_gt)</code> tuples, use a local RGB palette classifier (not a verified implementation of Ref. [24]) <code>rgb_to_traversability()</code>, and inject a spatial boundary salience prior into <code>SemComTransceiver._compute_patch_semantic_prior()</code>.
               </p>
             </div>
           </div>
@@ -1008,23 +1016,23 @@
       </div>
 
       <div class="section-heading">
-        <h2>Core Mathematical Formulation Implemented in Code</h2>
+        <h2>Selected Paper Equations and Local Deviations</h2>
       </div>
       <div class="eq-grid">
         <div class="eq-card">
           <span class="panel-title">Eq. (1): Traversability Graph Edge Weight</span>
           <div class="eq-formula">w(u, v) = (κ / τ_u)² + (κ / τ_v)²</div>
-          <p class="panel-desc">Maps vertex traversability τ_u ∈ (0, 1] to 8-connected graph edge weights for Dijkstra shortest path planning.</p>
+          <p class="panel-desc">Local code floors τ at 0.24 for costs and multiplies diagonal edges by √2.</p>
         </div>
         <div class="eq-card">
           <span class="panel-title">Proposition 1 &amp; Eq. (15): Path Sensitivity ξ</span>
           <div class="eq-formula">ξ = f(z) = |z| · φ(z) = (|z| / √2π) exp(-z²/2)</div>
-          <p class="panel-desc">Identifies candidate paths most sensitive to variance reduction, peaking at |z| = Δw_j / √(σ_{p_t}² + σ_{p_j}²) = 1 (Eq. 16).</p>
+          <p class="panel-desc">The heuristic score peaks at |z| = 1. This does not establish the maximum of the derivative with respect to variance.</p>
         </div>
         <div class="eq-card">
           <span class="panel-title">Eqs. (17)–(22): Windowed MC-LBC &amp; UAV δ_k</span>
           <div class="eq-formula">ψ̃_{u,h}(t) = ψ_{u,h}^{off} + Δψ_{u,h}^{on}(t),  δ_k = 1 / (1 + e^{-g(Ψ̃_k - Ψ_h)})</div>
-          <p class="panel-desc">Combines offline LBC precomputation with online Monte Carlo path sampling inside corridor window W_t = N_r(C_t ∪ F_t).</p>
+          <p class="panel-desc">The demo uses perturbed-cost Dijkstra samples, a spatial window on the clean reference map, and a standardized, rescaled sigmoid.</p>
         </div>
       </div>
     </div>
@@ -1050,7 +1058,36 @@
       triggerSimulation();
     }
 
+    let liveData = null;
+    let running = false;
+    let queued = false;
+
+    function exportSimulation() {
+      if (!liveData) return;
+      const metrics = JSON.stringify(liveData, (key, value) => key.endsWith('_png') ? undefined : value, 2);
+      const url = URL.createObjectURL(new Blob([metrics], {type: 'application/json'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `pathsc-demo-${liveData.meta.seed}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     async function triggerSimulation() {
+      queued = true;
+      if (running) return;
+      running = true;
+      try {
+        while (queued) {
+          queued = false;
+          await runSimulation();
+        }
+      } finally {
+        running = false;
+      }
+    }
+
+    async function runSimulation() {
       const statusEl = document.getElementById('sim-status-text');
       statusEl.textContent = 'Running PyTorch Models & Dijkstra...';
 
@@ -1064,10 +1101,14 @@
       try {
         const res = await fetch(url);
         const data = await res.json();
+        if (queued) return;
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         renderSimulationData(data);
-        statusEl.textContent = `Live Update Complete (${data.meta.sim_wall_ms} ms)`;
+        liveData = data;
+        document.getElementById('export-live').disabled = false;
+        statusEl.textContent = `Demo: ${data.meta.device} · seed ${data.meta.seed} · ${data.meta.sim_wall_ms} ms measured`;
       } catch (err) {
-        statusEl.textContent = 'Error communicating with server';
+        statusEl.textContent = err.message || 'Error communicating with server';
         console.error(err);
       }
     }
@@ -1125,11 +1166,11 @@
 
       // 4. Update 5-Column Transceiver Comparison Grid
       const order = [
-        { key: 'Original', tag: 'Ground Truth' },
+        { key: 'Original', tag: 'Clean RGB Reference' },
         { key: 'DeiT-SC', tag: 'Full-Token Teacher' },
-        { key: 'Path-SC', tag: 'Proposed (Ours)', proposed: true },
+        { key: 'Path-SC', tag: 'Local Approximation', proposed: true },
         { key: 'MAE-SC', tag: 'Static 30% Mask' },
-        { key: 'JPEG', tag: 'Pixel Baseline' },
+        { key: 'JPEG', tag: 'JPEG Impairment Proxy' },
       ];
       const compGrid = document.getElementById('transceivers-comp-grid');
       compGrid.innerHTML = '';
@@ -1156,7 +1197,7 @@
           <div class="img-stage">
             <div class="img-stage-label">
               <span>Traversability Ĝ_t &amp; Path p̂_t</span>
-              <span style="color: ${m.collisions > 0 ? '#fb4934' : '#8ec07c'};">Collisions: ${m.collisions}</span>
+              <span style="color: ${m.collisions > 0 ? '#fb4934' : '#8ec07c'};">Obstacle cells: ${m.collisions}</span>
             </div>
             <div class="anim-stage">
               <img src="${m.path_map_png}" alt="${item.key} Planned Path" />
@@ -1166,19 +1207,19 @@
           </div>
           <div class="metrics-mini-table">
             <div class="m-item">
-              <span class="m-label">Data Volume</span>
+              <span class="m-label">Calibrated Payload</span>
               <span class="m-val">${m.data_volume_kb} kb</span>
             </div>
             <div class="m-item">
-              <span class="m-label">Weight Error</span>
+              <span class="m-label">Heuristic Score</span>
               <span class="m-val">${m.weight_error.toFixed(2)}</span>
             </div>
             <div class="m-item">
-              <span class="m-label">Tx Time (10MHz)</span>
+              <span class="m-label">Modeled Tx Time</span>
               <span class="m-val">${m.tx_ms} ms</span>
             </div>
             <div class="m-item">
-              <span class="m-label">Total Latency</span>
+              <span class="m-label">Modeled Total Time</span>
               <span class="m-val">${m.total_ms} ms</span>
             </div>
           </div>

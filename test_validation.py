@@ -6,6 +6,7 @@ from dataset import generate_aerial_scene, rgb_to_traversability
 from graph_planning import TraversabilityGraph, dijkstra_shortest_path
 from models import PathSCConfig, SemComTransceiver
 from train_and_evaluate import transmit_global_map
+from validate_research import matched_uniform
 from wireless_channel import pass_through_wireless_channel
 
 
@@ -56,6 +57,15 @@ def test_receiver_only_matches_decoder_and_payload_assumption():
     np.testing.assert_array_equal(reconstructed, direct['x_hat'][0].numpy())
     np.testing.assert_array_equal(masks[0].ravel(), direct['final_mask'][0].numpy())
     assert bits == 32 * cfg.embed_dim + 4  # 1 retained token and 4 mask bits
+
+
+def test_uniform_allocator_matches_rounded_total():
+    adaptive = [.25, .31, .52, .91]
+    uniform = matched_uniform(adaptive, 64, 7)
+    counts = [round(d * 64) for d in uniform]
+    assert sum(counts) == sum(round(d * 64) for d in adaptive)
+    assert max(counts) - min(counts) <= 1
+    assert uniform == matched_uniform(adaptive, 64, 7)
 
 
 def test_color_mapping_is_finite_for_synthetic_scenes():

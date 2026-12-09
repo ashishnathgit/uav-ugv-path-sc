@@ -11,8 +11,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import os
 import time
+from threading import BoundedSemaphore
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from typing import Dict, Any, List, Tuple
@@ -230,7 +232,9 @@ class SimulationEngine:
         }
         for name, m in self.models.items():
             if os.path.exists(ckpt_map[name]):
-                m.load_state_dict(torch.load(ckpt_map[name], map_location=self.device))
+                m.load_state_dict(torch.load(ckpt_map[name], map_location="cpu", weights_only=True))
+            else:
+                raise FileNotFoundError(f"Required dashboard checkpoint missing: {ckpt_map[name]}")
             m.eval()
 
         with open(os.path.join(RESULTS_DIR, "evaluation_metrics.json"), "r") as f:
@@ -397,38 +401,61 @@ def _render_token_mask_png_full(tile_chw: np.ndarray, size: int = 192) -> str:
 ENGINE: SimulationEngine | None = None
 
 
+def _simulation_params(query: str) -> Dict[str, Any]:
+    qs = parse_qs(query, keep_blank_values=True, max_num_fields=12)
+    if any(len(values) != 1 for values in qs.values()):
+        raise ValueError("Each parameter may be supplied once")
+    biome = qs.get("biome", ["urban"])[0].lower()
+    channel = {"awgn": "AWGN", "rayleigh": "Rayleigh"}.get(qs.get("channel_type", ["AWGN"])[0].lower())
+    if biome not in {"urban", "rural"} or channel is None:
+        raise ValueError("Expected urban/rural and AWGN/Rayleigh")
+    try:
+        snr = float(qs.get("snr_db", ["12"])[0])
+        threshold = float(qs.get("threshold_h", ["0.12"])[0])
+        uav = int(qs.get("uav_idx", ["5"])[0])
+        seed = int(qs.get("seed", ["42"])[0])
+    except ValueError as exc:
+        raise ValueError("Expected numeric SNR, threshold, UAV index and seed") from exc
+    if not (0 <= snr <= 21 and 0 <= threshold <= 1 / math.sqrt(2 * math.pi * math.e)):
+        raise ValueError("Expected SNR in [0, 21] and sensitivity threshold in [0, 0.24197]")
+    if not (0 <= uav < 16 and 0 <= seed <= 2**32 - 1):
+        raise ValueError("Expected UAV index in [0, 15] and unsigned 32-bit seed")
+    return dict(biome=biome, channel_type=channel, snr_db=snr, threshold_h=threshold, uav_idx=uav, seed=seed)
+
+
 class PathSCRequestHandler(SimpleHTTPRequestHandler):
     """Serves static frontend assets, results images, and live simulation API endpoints."""
 
+    simulation_slot = BoundedSemaphore(1)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, directory=STATIC_DIR, **kwargs)
+
     def translate_path(self, path: str) -> str:
-        parsed = urlparse(path).path
-        if parsed.startswith("/results/"):
-            rel = parsed[len("/results/") :]
-            return os.path.join(RESULTS_DIR, rel)
-        if parsed == "/" or parsed == "/index.html":
-            return os.path.join(STATIC_DIR, "index.html")
-        return os.path.join(STATIC_DIR, parsed.lstrip("/"))
+        static_path = super().translate_path(path)
+        folder, name = os.path.split(static_path)
+        if folder == os.path.join(STATIC_DIR, "results") and name.endswith((".png", ".json")):
+            return os.path.join(RESULTS_DIR, name)
+        return static_path
 
     def do_GET(self) -> None:
-        global ENGINE
         parsed = urlparse(self.path)
+        if parsed.path in {"/api/simulate", "/api/metrics"} and ENGINE is None:
+            self._send_json({"error": "Simulation engine unavailable"}, 503)
+            return
         if parsed.path == "/api/simulate":
-            qs = parse_qs(parsed.query)
-            biome = qs.get("biome", ["urban"])[0]
-            snr_db = float(qs.get("snr_db", ["12"])[0])
-            channel_type = qs.get("channel_type", ["AWGN"])[0]
-            threshold_h = float(qs.get("threshold_h", ["0.12"])[0])
-            uav_idx = int(qs.get("uav_idx", ["5"])[0])
-            seed = int(qs.get("seed", ["42"])[0])
-
-            payload = ENGINE.run_interactive_simulation(
-                biome=biome,
-                snr_db=snr_db,
-                channel_type=channel_type,
-                threshold_h=threshold_h,
-                uav_idx=uav_idx,
-                seed=seed,
-            )
+            try:
+                params = _simulation_params(parsed.query)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
+                return
+            if not self.simulation_slot.acquire(blocking=False):
+                self._send_json({"error": "Simulation busy; retry shortly"}, 503)
+                return
+            try:
+                payload = ENGINE.run_interactive_simulation(**params)
+            finally:
+                self.simulation_slot.release()
             self._send_json(payload)
             return
 
@@ -436,16 +463,28 @@ class PathSCRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(ENGINE.cached_metrics)
             return
 
-        super().do_GET()
+        self._serve_static(super().do_GET)
 
-    def _send_json(self, data: Dict[str, Any]) -> None:
-        raw = json.dumps(data).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
+    def do_HEAD(self) -> None:
+        self._serve_static(super().do_HEAD)
+
+    def _serve_static(self, serve) -> None:
+        try:
+            serve()
+        except (ConnectionResetError, BrokenPipeError):
+            self.close_connection = True
+
+    def _send_json(self, data: Dict[str, Any], status: int = 200) -> None:
+        raw = json.dumps(data, allow_nan=False).encode("utf-8")
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+        except (ConnectionResetError, BrokenPipeError):
+            self.close_connection = True
 
     def log_message(self, format: str, *args: Any) -> None:
         # Quiet clean logging
